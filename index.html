@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="canonical" href="https://pierrecochart.github.io/ctr-benchmark-builder/">
+    <title>CTR Benchmark Builder — Find Underperforming Titles &amp; Metas | Pierre Cochart</title>
+    <meta name="description" content="Build your own site-specific CTR-by-position curve from a GSC export, adjusted for AI Overview and conversational query impact, then find exactly which queries are underperforming their expected CTR. Free and client-side.">
+    <meta property="og:title" content="CTR Benchmark Builder">
+    <meta property="og:description" content="Build a site-specific CTR curve from GSC data and find underperforming title/meta targets. Free and client-side.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://pierrecochart.github.io/ctr-benchmark-builder/">
+    <meta property="og:image" content="https://placehold.co/1200x630/0F6E8C/FAFAF7?font=roboto&text=CTR+Benchmark+Builder">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://placehold.co/1200x630/0F6E8C/FAFAF7?font=roboto&text=CTR+Benchmark+Builder">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        paper: '#FAFAF7',
+                        panel: '#EFEEE7',
+                        ink: '#191D22',
+                        'ink-soft': '#565C64',
+                        line: '#DAD7CC',
+                        primary: { DEFAULT: '#0F6E8C', dark: '#0B5570', tint: '#DCEAEE' },
+                        amberbrand: { DEFAULT: '#E8A33D', tint: '#FBF1E0', dark: '#8A5A14', border: '#F0D9AE' },
+                        success: { DEFAULT: '#2F8558', tint: '#E5F1EA', border: '#BFDFCB', dark: '#1F6B42' },
+                        danger: { DEFAULT: '#D14343', tint: '#FBEDED', border: '#F0C6C6', dark: '#8C2F2F' }
+                    },
+                    fontFamily: {
+                        display: ['Space Grotesk', 'sans-serif'],
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['IBM Plex Mono', 'monospace']
+                    }
+                }
+            }
+        }
+    </script>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .table-container { max-height: 60vh; overflow-y: auto; }
+        thead th { position: sticky; top: 0; background-color: #FAFAF7; z-index: 10; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05); }
+        details > summary { list-style: none; }
+        details > summary::-webkit-details-marker { display: none; }
+        /* Functional signal styling — anomaly deficit bar, AIO risk and
+           conversational-query tags — kept semantic rather than pulled
+           into the brand palette. */
+        .anomaly-bar { display: flex; height: 6px; width: 100%; border-radius: 3px; overflow: hidden; background-color: #EFEEE7; margin-top: 4px; }
+        .anomaly-fill { background-color: #D14343; }
+        .aio-pill { background-color: #FBF1E0; color: #8A5A14; border: 1px solid #F0D9AE; font-size: 0.65rem; padding: 2px 6px; border-radius: 8px; font-weight: bold; margin-top: 4px; display: inline-block; }
+        .nl-pill { background-color: #EFEEE7; color: #565C64; border: 1px solid #DAD7CC; font-size: 0.65rem; padding: 2px 6px; border-radius: 8px; font-weight: bold; margin-top: 4px; display: inline-block; }
+
+        /* --- Site header --- */
+        .site-header { background: #FAFAF7; border-bottom: 1px solid #DAD7CC; position: sticky; top: 0; z-index: 100; font-family: 'Inter', sans-serif; }
+        .site-header__ruler { height: 4px; background-image: repeating-linear-gradient(90deg, #0F6E8C 0 1px, transparent 1px 12px); opacity: 0.5; }
+        .site-header__inner { max-width: 1140px; margin: 0 auto; padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; }
+        .site-header__brand { text-decoration: none; color: #191D22; line-height: 1.1; }
+        .site-header__eyebrow { display: block; font-family: 'IBM Plex Mono', monospace; font-size: 0.65rem; letter-spacing: 0.14em; color: #0F6E8C; text-transform: uppercase; margin-bottom: 2px; }
+        .site-header__wordmark { display: block; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 1.15rem; color: #191D22; }
+        .nav-toggle { display: none; flex-direction: column; gap: 4px; background: none; border: 1px solid #DAD7CC; border-radius: 4px; cursor: pointer; padding: 8px 10px; }
+        .nav-toggle span { width: 18px; height: 2px; background: #191D22; display: block; }
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+        .site-nav__list { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; }
+        .site-nav__item { position: relative; }
+        .site-nav__link { background: none; border: none; font: inherit; font-family: 'Inter', sans-serif; font-weight: 500; font-size: 0.92rem; cursor: pointer; padding: 9px 12px; color: #191D22; text-decoration: none; display: inline-block; border-radius: 4px; }
+        .site-nav__link:hover, .site-nav__link:focus { color: #0F6E8C; background: #EFEEE7; }
+        .dropdown { list-style: none; margin: 0; padding: 6px; position: absolute; top: 100%; left: 0; background: #FAFAF7; border: 1px solid #DAD7CC; border-radius: 6px; box-shadow: 0 10px 28px rgba(25,29,34,0.10); min-width: 250px; opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity .15s ease, transform .15s ease, visibility .15s; }
+        .has-dropdown:hover .dropdown, .has-dropdown:focus-within .dropdown { opacity: 1; visibility: visible; transform: translateY(0); }
+        .dropdown li a { display: block; padding: 8px 10px; color: #191D22; text-decoration: none; border-radius: 4px; font-size: 0.88rem; border-left: 2px solid transparent; }
+        .dropdown li a:hover, .dropdown li a:focus { background: #EFEEE7; border-left-color: #0F6E8C; color: #0B5570; }
+        @media (max-width: 860px) {
+          .nav-toggle { display: flex; }
+          .site-nav { display: none; width: 100%; order: 3; }
+          .site-nav.is-open { display: block; }
+          .site-nav__list { flex-direction: column; gap: 0; }
+          .site-nav__item { width: 100%; }
+          .dropdown { position: static; opacity: 1; visibility: visible; transform: none; box-shadow: none; border: none; display: none; padding-left: 10px; }
+          .has-dropdown.is-open .dropdown { display: block; }
+          .site-header__inner { flex-wrap: wrap; }
+        }
+
+        /* --- SEO content block --- */
+        .tool-content { max-width: 780px; margin: 64px auto 0; padding: 0 20px; font-family: 'Inter', sans-serif; color: #191D22; line-height: 1.65; }
+        .tool-content h2 { font-family: 'Space Grotesk', sans-serif; font-size: 1.5rem; margin: 40px 0 14px; color: #191D22; }
+        .tool-content p { font-size: 0.98rem; color: #565C64; margin: 0 0 14px; }
+        .faq-item { position: relative; border: 1px solid #DAD7CC; border-radius: 6px; padding: 4px 16px; margin-bottom: 10px; background: #FAFAF7; }
+        .faq-item::before, .faq-item::after { content: ""; position: absolute; width: 10px; height: 10px; border-color: #0F6E8C; border-style: solid; opacity: 0.6; }
+        .faq-item::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+        .faq-item::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+        .faq-item summary { cursor: pointer; font-weight: 600; padding: 14px 0; font-size: 0.96rem; list-style: none; }
+        .faq-item summary::-webkit-details-marker { display: none; }
+        .faq-item summary::after { content: "+"; float: right; font-family: 'IBM Plex Mono', monospace; color: #0F6E8C; }
+        .faq-item[open] summary::after { content: "–"; }
+        .faq-item p { padding-bottom: 14px; margin: 0; }
+        .related-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+        .related-tools__card { position: relative; display: block; border: 1px solid #DAD7CC; border-radius: 6px; padding: 18px; text-decoration: none; background: #FAFAF7; transition: border-color .15s ease; }
+        .related-tools__card:hover { border-color: #0F6E8C; }
+        .related-tools__card::before, .related-tools__card::after { content: ""; position: absolute; width: 10px; height: 10px; border-color: #0F6E8C; border-style: solid; opacity: 0.6; }
+        .related-tools__card::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+        .related-tools__card::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+        .related-tools__eyebrow { font-family: 'IBM Plex Mono', monospace; font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: #0F6E8C; margin: 0 0 6px; }
+        .related-tools__name { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 0.98rem; color: #191D22; margin: 0 0 4px; }
+        .related-tools__desc { font-size: 0.85rem; color: #565C64; margin: 0; }
+        @media (max-width: 720px) { .related-tools { grid-template-columns: 1fr; } }
+
+        /* --- Buy Me a Coffee card --- */
+        .bmc-card { margin: 32px auto 0; max-width: 480px; text-align: center; border-top: 1px solid #DAD7CC; padding-top: 24px; }
+        .bmc-card__icon { font-size: 1.4rem; margin-bottom: 6px; }
+        .bmc-card__heading { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 0.98rem; color: #191D22; margin: 0 0 6px; }
+        .bmc-card__text { font-size: 12.5px; color: #565C64; margin-bottom: 14px; line-height: 1.5; }
+        .bmc-card__button { display: inline-flex; align-items: center; gap: 8px; background: #0F6E8C; color: #fff; text-decoration: none; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 0.85rem; padding: 10px 18px; border-radius: 6px; transition: background .15s ease; }
+        .bmc-card__button:hover { background: #0B5570; }
+        .bmc-card__button svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+        /* --- Site footer --- */
+        .site-footer { background: #EFEEE7; border-top: 1px solid #DAD7CC; margin-top: 60px; font-family: 'Inter', sans-serif; }
+        .site-footer__cta { border-bottom: 1px solid #DAD7CC; }
+        .site-footer__cta-inner { max-width: 1140px; margin: 0 auto; padding: 36px 20px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+        .site-footer__cta-text { font-family: 'IBM Plex Mono', monospace; font-size: 0.68rem; letter-spacing: 0.1em; text-transform: uppercase; color: #0F6E8C; margin: 0 0 4px; }
+        .site-footer__cta-heading { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 1.2rem; color: #191D22; margin: 0; }
+        .site-footer__cta-link { font-family: 'Inter', sans-serif; font-weight: 600; font-size: 0.9rem; color: #fff; background: #0F6E8C; text-decoration: none; padding: 12px 20px; border-radius: 6px; white-space: nowrap; transition: background .15s ease; }
+        .site-footer__cta-link:hover { background: #0B5570; }
+        .site-footer__inner { max-width: 1140px; margin: 0 auto; padding: 40px 20px 20px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; }
+        .site-footer__col h3 { font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: #565C64; margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid #DAD7CC; }
+        .site-footer__col ul { list-style: none; margin: 0; padding: 0; }
+        .site-footer__col li { margin-bottom: 8px; }
+        .site-footer__col a { color: #191D22; text-decoration: none; font-size: 0.9rem; }
+        .site-footer__col a:hover { color: #0F6E8C; text-decoration: underline; }
+        .site-footer__bottom { max-width: 1140px; margin: 0 auto; padding: 18px 20px 30px; border-top: 1px solid #DAD7CC; font-size: 0.82rem; color: #565C64; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+        .site-footer__bottom a { color: #565C64; }
+        .site-footer__bottom a:hover { color: #0F6E8C; }
+        @media (max-width: 860px) { .site-footer__inner { grid-template-columns: repeat(2, 1fr); } }
+    </style>
+</head>
+<body class="bg-panel text-ink font-sans p-6 md:p-10 min-h-screen">
+
+<header class="site-header -m-6 md:-m-10 mb-6 md:mb-10">
+  <div class="site-header__ruler"></div>
+  <div class="site-header__inner">
+    <a class="site-header__brand" href="https://pierrecochart.github.io/">
+      <span class="site-header__eyebrow">Free Web Toolkit</span>
+      <span class="site-header__wordmark">Pierre Cochart</span>
+    </a>
+
+    <button class="nav-toggle" id="navToggle" aria-expanded="false" aria-controls="siteNav">
+      <span></span><span></span><span></span>
+      <span class="sr-only">Menu</span>
+    </button>
+
+    <nav class="site-nav" id="siteNav">
+      <ul class="site-nav__list">
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">Image &amp; Media</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/image-cropper/">Bulk Image Cropper</a></li>
+            <li><a href="https://pierrecochart.github.io/image-background-remover/">Image Background Remover</a></li>
+            <li><a href="https://pierrecochart.github.io/color-palette-generator/">Color Palette Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/duotone-generator/">Duotone Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/image-dithering-tool/">Image Dithering Tool</a></li>
+            <li><a href="https://pierrecochart.github.io/advanced-image-cropping-tool/">Advanced Image Cropper</a></li>
+            <li><a href="https://pierrecochart.github.io/image-to-webp-converter/">Image to WebP Converter</a></li>
+            <li><a href="https://pierrecochart.github.io/quickfav-favicon-maker/">QuickFav Favicon Maker</a></li>
+            <li><a href="https://pierrecochart.github.io/svg-cleaner/">SVG Cleaner</a></li>
+            <li><a href="https://pierrecochart.github.io/code-screenshot-image-creator/">Code Screenshot Generator</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">SEO &amp; Content</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/canonical-generating-tool/">Canonical Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/useful-links-builder/">Useful Links Builder</a></li>
+            <li><a href="https://pierrecochart.github.io/hreflang-generator-tool/">Hreflang Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/website-migration-bulk-redirect-tool/">Bulk Redirect Mapper</a></li>
+            <li><a href="https://pierrecochart.github.io/google-dork-search-operator-tool/">Google Dork Builder</a></li>
+            <li><a href="https://pierrecochart.github.io/keyword-mixer-tool/">Keyword Mixer</a></li>
+            <li><a href="https://pierrecochart.github.io/SERP-Snippet-Viewer-Optimiser/">SERP Simulator</a></li>
+            <li><a href="https://pierrecochart.github.io/seo-bulk-header-audit-tool/">SEO Header Audit</a></li>
+            <li><a href="https://pierrecochart.github.io/faq-generator/">FAQ &amp; Schema Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/internal-link-weaver/">Internal Link Weaver</a></li>
+            <li><a href="https://pierrecochart.github.io/word-character-counter-read-time/">Word &amp; Character Counter</a></li>
+            <li><a href="https://pierrecochart.github.io/ai-blog-summarizer-button-generator/">AI Blog Summarizer</a></li>
+            <li><a href="https://pierrecochart.github.io/keyword-striking-distance/">Striking Distance Analyzer</a></li>
+            <li><a href="https://pierrecochart.github.io/internal-link-anchor-auditor/">Anchor Text Auditor</a></li>
+            <li><a href="https://pierrecochart.github.io/content-decay-radar/">Content Decay Radar</a></li>
+            <li><a href="https://pierrecochart.github.io/ctr-benchmark-builder/">CTR Benchmark Builder</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">PPC &amp; Analytics</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/google-adwords-campaign-architect-tool/">AdWords Architect</a></li>
+            <li><a href="https://pierrecochart.github.io/roas-modeller/">ROAS Modeller</a></li>
+            <li><a href="https://pierrecochart.github.io/statistical-significance-calculator/">Significance Calculator</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">Development</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/document-html-link-remover/">Link Remover Tool</a></li>
+            <li><a href="https://pierrecochart.github.io/word-doc-content-sanitizer/">Word Content Sanitizer</a></li>
+            <li><a href="https://pierrecochart.github.io/github-website-builder/">GitHub Website Builder</a></li>
+            <li><a href="https://pierrecochart.github.io/html-editor/">HTML Editor</a></li>
+            <li><a href="https://pierrecochart.github.io/app-store-event-previewer/">App Store Event Previewer</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item">
+          <a class="site-nav__link" href="https://searchfoundry.co.uk" target="_blank" rel="noopener">SEO/PPC Help ↗</a>
+        </li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+    <div class="max-w-7xl mx-auto space-y-6">
+
+        <div class="bg-paper p-6 rounded-xl shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border border-line">
+            <div>
+                <h1 class="text-2xl font-bold text-ink font-display">CTR Benchmark Builder</h1>
+                <p class="text-sm text-ink-soft mt-1">Calculate true CTR curves adjusted for AI Overviews, Natural Language, and GSC Deep-Linking.</p>
+            </div>
+            <div>
+                <label for="csvFileInput" class="cursor-pointer bg-primary hover:bg-primary-dark text-white px-5 py-2.5 rounded-lg font-medium transition-colors inline-block">
+                    Upload GSC CSV
+                </label>
+                <input type="file" id="csvFileInput" accept=".csv" class="hidden">
+            </div>
+        </div>
+
+        <div id="dashboardContainer" class="hidden grid-cols-1 lg:grid-cols-4 gap-6">
+
+            <div class="col-span-1 flex flex-col gap-6">
+                <div class="bg-paper p-5 rounded-xl shadow-sm border border-line space-y-4">
+                    <div class="flex justify-between items-center">
+                        <h3 class="font-bold text-ink text-sm">Filters &amp; Settings</h3>
+                        <button onclick="clearAllFilters()" class="text-xs text-danger hover:text-danger-dark font-bold transition-colors">✕ Clear Filters</button>
+                    </div>
+
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-[11px] font-bold text-ink uppercase mb-1 font-mono">Brand Exclusion</label>
+                            <input type="text" id="brandInput" placeholder="e.g. nike, nike shoes" class="w-full border border-line rounded-md p-2 text-sm focus:ring-2 focus:ring-primary outline-none">
+                        </div>
+
+                        <div class="border-t border-panel pt-3">
+                            <label class="block text-[11px] font-bold text-amberbrand-dark uppercase mb-1 font-mono">AIO Modifiers</label>
+                            <textarea id="aioInput" rows="2" class="w-full border border-amberbrand-border rounded-md p-2 text-[11px] focus:ring-2 focus:ring-amberbrand outline-none bg-amberbrand-tint/40">how, what, why, when, who, where, guide, tutorial, tips, define, meaning, vs, versus, compare, cost of, best</textarea>
+                        </div>
+
+                        <div class="border-t border-panel pt-3">
+                            <label class="block text-[11px] font-bold text-ink-soft uppercase mb-1 font-mono">Natural Language Trigger</label>
+                            <div class="flex items-center gap-2">
+                                <input type="number" id="nlWordCount" value="8" class="w-16 border border-line rounded-md p-1.5 text-sm focus:ring-2 focus:ring-primary outline-none bg-panel text-center font-bold">
+                                <span class="text-xs text-ink-soft font-medium">words or longer</span>
+                            </div>
+                        </div>
+
+                        <div class="border-t border-panel pt-3">
+                            <label class="block text-[11px] font-bold text-ink uppercase mb-1 font-mono">Min Impressions (Noise Filter)</label>
+                            <input type="number" id="minImp" value="50" class="w-full border border-line rounded-md p-2 text-sm focus:ring-2 focus:ring-primary outline-none mb-2">
+
+                            <label class="flex items-start gap-2 cursor-pointer bg-panel p-2 rounded border border-line">
+                                <input type="checkbox" id="keepConversational" checked class="mt-0.5">
+                                <span class="text-[9px] text-ink-soft leading-tight"><strong>Preserve Conversational Data:</strong> Bypass impression filter for long-tail queries.</span>
+                            </label>
+                        </div>
+
+                        <div class="border-t border-panel pt-3">
+                            <label class="block text-[11px] font-bold text-amberbrand-dark uppercase mb-1 font-mono">GSC Property ID <span class="text-xs font-normal text-ink-soft">(For Deep Linking)</span></label>
+                            <input type="text" id="propertyInput" placeholder="sc-domain:example.com" class="w-full border border-amberbrand-border rounded-md p-2 text-sm focus:ring-2 focus:ring-amberbrand outline-none bg-amberbrand-tint/10">
+                        </div>
+
+                        <button onclick="applyFiltersAndCalculate()" class="w-full bg-ink hover:bg-black text-white px-4 py-2.5 rounded-md text-sm font-medium transition-colors mt-2">
+                            Recalculate Data
+                        </button>
+                    </div>
+                </div>
+
+                <div class="bg-success-tint p-5 rounded-xl shadow-sm border border-success-border text-center">
+                    <span class="text-[10px] font-bold text-success-dark uppercase tracking-wide font-mono">Total Missed Clicks</span>
+                    <div id="totalMissed" class="text-3xl font-black text-success mt-1">0</div>
+                    <p class="text-[9px] text-success-dark/70 mt-1">Recoverable traffic from Page 1 anomalies only.</p>
+                </div>
+            </div>
+
+            <div class="bg-paper p-6 rounded-xl shadow-sm border border-line col-span-1 lg:col-span-3 flex flex-col">
+                <div class="flex justify-between items-start mb-4">
+                    <div>
+                        <h3 class="text-lg font-bold text-ink font-display">Dual CTR Benchmark Curves</h3>
+                        <p class="text-xs text-ink-soft">How your actual Page 1 performance segments into standard versus AIO-impacted environments.</p>
+                    </div>
+                </div>
+                <div class="relative flex-1 w-full min-h-[300px]">
+                    <canvas id="ctrChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <div id="statsBanner" class="hidden grid-cols-2 md:grid-cols-4 gap-4">
+            <div class="bg-paper p-4 rounded-xl border border-line shadow-sm">
+                <span class="text-[10px] font-bold text-ink-soft uppercase tracking-wider block font-mono">Raw Data Rows Processed</span>
+                <span id="statRawCount" class="text-2xl font-black text-ink">0</span>
+            </div>
+            <div class="bg-paper p-4 rounded-xl border border-line shadow-sm">
+                <span class="text-[10px] font-bold text-ink-soft uppercase tracking-wider block font-mono">Single-Impression Queries</span>
+                <span id="statSingleImp" class="text-2xl font-black text-ink-soft">0</span>
+            </div>
+            <div class="bg-paper p-4 rounded-xl border border-line shadow-sm">
+                <span class="text-[10px] font-bold text-ink-soft uppercase tracking-wider block font-mono">Unique Queries Segmented</span>
+                <span id="statUniqueQueries" class="text-2xl font-black text-ink">0</span>
+            </div>
+            <div class="bg-paper p-4 rounded-xl border border-line shadow-sm">
+                <span class="text-[10px] font-bold text-ink-soft uppercase tracking-wider block font-mono">Average Page 1 Position</span>
+                <span id="statAvgPos" class="text-2xl font-black text-primary">0</span>
+            </div>
+        </div>
+
+        <div id="triageControls" class="hidden bg-paper p-5 rounded-xl shadow-sm border border-line flex-col md:flex-row gap-4 items-end mt-6">
+            <div class="flex-1 w-full">
+                <label class="block text-xs font-semibold text-ink mb-2">Triage Filter</label>
+                <div class="flex flex-wrap gap-2">
+                    <button onclick="setFilter('all')" id="btn-all" class="text-xs px-3 py-1.5 rounded-md font-bold bg-ink text-white transition-colors">All Targets</button>
+                    <button onclick="setFilter('anomalies')" id="btn-anomalies" class="text-xs px-3 py-1.5 rounded-md font-bold bg-panel text-ink-soft hover:bg-danger-tint hover:text-danger-dark transition-colors">🚨 Anomalies Only</button>
+                    <button onclick="setFilter('page2')" id="btn-page2" class="text-xs px-3 py-1.5 rounded-md font-bold bg-panel text-ink-soft hover:bg-amberbrand-tint hover:text-amberbrand-dark transition-colors">📈 Needs Ranking (Page 2+)</button>
+                </div>
+            </div>
+            <div class="flex-1 w-full">
+                <label class="block text-xs font-semibold text-ink mb-2">Search Query or URL</label>
+                <input type="text" id="searchInput" placeholder="Filter table..." class="w-full border border-line rounded-md p-2 text-sm focus:ring-2 focus:ring-primary outline-none">
+            </div>
+        </div>
+
+        <div class="bg-paper rounded-xl shadow-sm border border-line overflow-hidden mt-6">
+            <div class="p-4 border-b border-line flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-panel">
+                <div>
+                    <div class="text-sm font-medium text-ink-soft">
+                        <strong>Benchmark Audit:</strong> Showing <span id="totalAnomalies" class="font-bold text-ink">0</span> Keyword Targets
+                    </div>
+                </div>
+                <button onclick="exportAnomalies()" class="bg-ink hover:bg-black text-white px-4 py-2 rounded-md text-sm font-medium transition-colors">
+                    Export Full Target List
+                </button>
+            </div>
+
+            <div class="table-container">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider w-1/3 font-mono">Target Query &amp; Grouping</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-center font-mono">Position</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-right font-mono">Imp.</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-right font-mono">Actual CTR</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-right font-mono">Expected Benchmark</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-right w-1/5 font-mono">Missed Clicks (Deficit)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tableBody" class="divide-y divide-panel">
+                        <tr>
+                            <td colspan="6" class="p-10 text-center text-ink-soft">Upload a GSC CSV to build your custom curves and command center.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="bmc-card">
+            <div class="bmc-card__icon">☕</div>
+            <p class="bmc-card__heading">This tool is free to use</p>
+            <p class="bmc-card__text">If it saved you some time, consider buying me a coffee to support future updates.</p>
+            <a class="bmc-card__button" href="https://www.buymeacoffee.com/PierreCochart" target="_blank" rel="noopener">
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 10h14a2 2 0 0 1 2 2v1a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M20 12h1a2 2 0 0 1 2 2 3 3 0 0 1-3 3h-1" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 3c-.5 1-.5 1.8 0 2.5M12 3c-.5 1-.5 1.8 0 2.5M16 3c-.5 1-.5 1.8 0 2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                Buy me a coffee
+            </a>
+        </div>
+
+        <!-- ============================================================ -->
+        <!-- SEO CONTENT BLOCK -->
+        <!-- ============================================================ -->
+        <section class="tool-content" style="margin-left:0; margin-right:0; padding:0;">
+
+          <h2>What does the CTR Benchmark Builder do?</h2>
+          <p>Generic CTR-by-position benchmarks (the "10% at position 3" style figures quoted everywhere) are averaged across every industry and query type, which makes them a poor yardstick for any specific site. This tool builds your own CTR curve directly from your GSC data — separately for standard queries versus queries likely impacted by AI Overviews or written conversationally — then flags every query getting meaningfully fewer clicks than your own benchmark predicts for its position.</p>
+          <p>Queries are split into two buckets: "AIO Risk" (matching common informational modifiers like "how," "what," "vs," "best") and "Conversational" (long natural-language queries above a word-count threshold you set), both of which typically see suppressed CTR when an AI Overview or featured answer sits above the organic results. Anything flagged Underperforming against its own bucket's benchmark is a real title/meta rewrite candidate — not just a query that happens to have a low raw CTR.</p>
+
+          <h2>Frequently asked questions</h2>
+
+          <div class="faq-item">
+            <details>
+              <summary>Is the CTR Benchmark Builder free to use?</summary>
+              <p>Yes, completely free with no account or usage limit.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>How are the CTR benchmark curves calculated?</summary>
+              <p>For each position 1 through 10, the tool sums actual clicks and impressions across all your (filtered) queries at that position, separately for the standard bucket and the AIO/conversational bucket, and divides clicks by impressions to get a real average CTR for that position on your site specifically. If an AIO-bucket position has too little data (under 50 impressions) to trust, it falls back to 39% of the standard curve's CTR at that position, a rough estimate of typical AI Overview CTR suppression rather than a precise figure.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>What counts as an "AIO Risk" or "Conversational" query?</summary>
+              <p>AIO Risk matches a customisable list of informational modifiers (how, what, why, guide, vs, best, and similar) that commonly trigger AI Overviews or featured snippets. Conversational applies to any query at or above the word-count threshold you set (8 words by default) — long natural-language queries, which are also more likely to trigger an AI-generated answer above the organic listings.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>What does "Preserve Conversational Data" do?</summary>
+              <p>The Min Impressions filter normally excludes low-volume queries as noise. Turning this on exempts long-tail conversational queries from that filter, since they're individually low-volume by nature but collectively can represent a meaningful and fast-growing share of search traffic worth analysing even at low per-query impressions.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>Is my Search Console data uploaded anywhere?</summary>
+              <p>No. The CSV is parsed and all benchmark calculations happen entirely in your browser using PapaParse — nothing is sent to a server.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>What's the difference between "Underperforming" and "Page 2+" status?</summary>
+              <p>Underperforming means the query ranks on page 1 (positions 1–10) but gets a lower CTR than your own benchmark predicts for that position — a title/meta problem. Page 2+ means the query isn't ranking well enough yet for CTR to be the bottleneck; no CTR benchmark is calculated for it, since the fix there is rankings, not the snippet.</p>
+            </details>
+          </div>
+
+          <h2>Related tools</h2>
+          <div class="related-tools">
+            <a class="related-tools__card" href="https://pierrecochart.github.io/SERP-Snippet-Viewer-Optimiser/">
+              <p class="related-tools__eyebrow">SEO &amp; Content</p>
+              <p class="related-tools__name">SERP Simulator</p>
+              <p class="related-tools__desc">Rewrite the title and meta description for a flagged underperforming query.</p>
+            </a>
+            <a class="related-tools__card" href="https://pierrecochart.github.io/keyword-striking-distance/">
+              <p class="related-tools__eyebrow">SEO &amp; Content</p>
+              <p class="related-tools__name">Striking Distance Analyzer</p>
+              <p class="related-tools__desc">Find the page 2-3 keywords worth pushing onto page 1 first.</p>
+            </a>
+            <a class="related-tools__card" href="https://pierrecochart.github.io/content-decay-radar/">
+              <p class="related-tools__eyebrow">SEO &amp; Content</p>
+              <p class="related-tools__name">Content Decay Radar</p>
+              <p class="related-tools__desc">Check whether an underperforming page is also losing clicks over time.</p>
+            </a>
+          </div>
+
+        </section>
+    </div>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    { "@type": "Question", "name": "Is the CTR Benchmark Builder free to use?", "acceptedAnswer": { "@type": "Answer", "text": "Yes, completely free with no account or usage limit." } },
+    { "@type": "Question", "name": "How are the CTR benchmark curves calculated?", "acceptedAnswer": { "@type": "Answer", "text": "For each position 1 through 10, the tool sums actual clicks and impressions across filtered queries at that position, separately for standard and AIO/conversational buckets, to get a real average CTR specific to your site." } },
+    { "@type": "Question", "name": "What counts as an AIO Risk or Conversational query?", "acceptedAnswer": { "@type": "Answer", "text": "AIO Risk matches a customisable list of informational modifiers. Conversational applies to any query at or above a word-count threshold you set." } },
+    { "@type": "Question", "name": "What does Preserve Conversational Data do?", "acceptedAnswer": { "@type": "Answer", "text": "It exempts long-tail conversational queries from the minimum impressions filter, since they are individually low-volume but collectively significant." } },
+    { "@type": "Question", "name": "Is my Search Console data uploaded anywhere?", "acceptedAnswer": { "@type": "Answer", "text": "No. The CSV is parsed and all calculations happen entirely in your browser using PapaParse — nothing is sent to a server." } },
+    { "@type": "Question", "name": "What's the difference between Underperforming and Page 2+ status?", "acceptedAnswer": { "@type": "Answer", "text": "Underperforming means the query ranks page 1 but gets a lower CTR than the benchmark predicts. Page 2+ means the query isn't ranking well enough yet for CTR to be the bottleneck." } }
+  ]
+}
+</script>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "CTR Benchmark Builder",
+  "url": "https://pierrecochart.github.io/ctr-benchmark-builder/",
+  "applicationCategory": "BusinessApplication",
+  "operatingSystem": "Any (runs in browser)",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "GBP" },
+  "creator": { "@type": "Person", "name": "Pierre Cochart", "url": "https://pierrecochart.github.io/" }
+}
+</script>
+
+<footer class="site-footer -mx-6 -mb-6 md:-mx-10 md:-mb-10">
+  <div class="site-footer__cta">
+    <div class="site-footer__cta-inner">
+      <div>
+        <p class="site-footer__cta-text">Need more than a free tool?</p>
+        <p class="site-footer__cta-heading">The Search Foundry runs SEO &amp; PPC strategy for growing brands.</p>
+      </div>
+      <a class="site-footer__cta-link" href="https://searchfoundry.co.uk" target="_blank" rel="noopener">Talk to the agency ↗</a>
+    </div>
+  </div>
+
+  <div class="site-footer__inner">
+    <div class="site-footer__col">
+      <h3>Image &amp; Media</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/image-cropper/">Bulk Image Cropper</a></li>
+        <li><a href="https://pierrecochart.github.io/image-background-remover/">Image Background Remover</a></li>
+        <li><a href="https://pierrecochart.github.io/color-palette-generator/">Color Palette Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/duotone-generator/">Duotone Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/image-dithering-tool/">Image Dithering Tool</a></li>
+        <li><a href="https://pierrecochart.github.io/advanced-image-cropping-tool/">Advanced Image Cropper</a></li>
+        <li><a href="https://pierrecochart.github.io/image-to-webp-converter/">Image to WebP Converter</a></li>
+        <li><a href="https://pierrecochart.github.io/quickfav-favicon-maker/">QuickFav Favicon Maker</a></li>
+        <li><a href="https://pierrecochart.github.io/svg-cleaner/">SVG Cleaner</a></li>
+        <li><a href="https://pierrecochart.github.io/code-screenshot-image-creator/">Code Screenshot Generator</a></li>
+      </ul>
+    </div>
+    <div class="site-footer__col">
+      <h3>SEO &amp; Content</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/canonical-generating-tool/">Canonical Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/useful-links-builder/">Useful Links Builder</a></li>
+        <li><a href="https://pierrecochart.github.io/hreflang-generator-tool/">Hreflang Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/website-migration-bulk-redirect-tool/">Bulk Redirect Mapper</a></li>
+        <li><a href="https://pierrecochart.github.io/google-dork-search-operator-tool/">Google Dork Builder</a></li>
+        <li><a href="https://pierrecochart.github.io/keyword-mixer-tool/">Keyword Mixer</a></li>
+        <li><a href="https://pierrecochart.github.io/SERP-Snippet-Viewer-Optimiser/">SERP Simulator</a></li>
+        <li><a href="https://pierrecochart.github.io/seo-bulk-header-audit-tool/">SEO Header Audit</a></li>
+        <li><a href="https://pierrecochart.github.io/faq-generator/">FAQ &amp; Schema Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/internal-link-weaver/">Internal Link Weaver</a></li>
+        <li><a href="https://pierrecochart.github.io/word-character-counter-read-time/">Word &amp; Character Counter</a></li>
+        <li><a href="https://pierrecochart.github.io/keyword-striking-distance/">Striking Distance Analyzer</a></li>
+        <li><a href="https://pierrecochart.github.io/internal-link-anchor-auditor/">Anchor Text Auditor</a></li>
+        <li><a href="https://pierrecochart.github.io/content-decay-radar/">Content Decay Radar</a></li>
+        <li><a href="https://pierrecochart.github.io/ctr-benchmark-builder/">CTR Benchmark Builder</a></li>
+      </ul>
+    </div>
+    <div class="site-footer__col">
+      <h3>PPC &amp; Analytics</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/google-adwords-campaign-architect-tool/">AdWords Architect</a></li>
+        <li><a href="https://pierrecochart.github.io/roas-modeller/">ROAS Modeller</a></li>
+        <li><a href="https://pierrecochart.github.io/statistical-significance-calculator/">Significance Calculator</a></li>
+      </ul>
+    </div>
+    <div class="site-footer__col">
+      <h3>Development</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/document-html-link-remover/">Link Remover Tool</a></li>
+        <li><a href="https://pierrecochart.github.io/word-doc-content-sanitizer/">Word Content Sanitizer</a></li>
+        <li><a href="https://pierrecochart.github.io/github-website-builder/">GitHub Website Builder</a></li>
+        <li><a href="https://pierrecochart.github.io/html-editor/">HTML Editor</a></li>
+        <li><a href="https://pierrecochart.github.io/app-store-event-previewer/">App Store Event Previewer</a></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="site-footer__bottom">
+    <p>&copy; <span id="footerYear"></span> <a href="https://uk.linkedin.com/in/pierrecochart">Pierre Cochart</a>. Free, open-source, client-side tools.</p>
+    <p>Built &amp; maintained by <a href="https://searchfoundry.co.uk" target="_blank" rel="noopener">The Search Foundry</a></p>
+  </div>
+</footer>
+
+<!-- Floating BMC widget — standard on every page -->
+<script data-name="BMC-Widget" data-cfasync="false" src="https://cdnjs.buymeacoffee.com/1.0.0/widget.prod.min.js" data-id="PierreCochart" data-description="Support me on Buy me a coffee!" data-message="" data-color="#0F6E8C" data-position="Right" data-x_margin="18" data-y_margin="18"></script>
+
+    <script>
+        let rawData = [];
+        let filteredData = [];
+        let ctrBenchmarksStandard = {};
+        let ctrBenchmarksAIO = {};
+        let processedResults = [];
+        let chartInstance = null;
+        let hasPageData = true;
+        let currentFilter = 'all';
+
+        let totalRawRows = 0;
+        let singleImpressionCount = 0;
+        let uniqueQueriesCount = 0;
+        let avgPositionPageOne = 0;
+
+        function escapeHTML(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#039;");
+        }
+
+        function safeParseNum(val) {
+            if (val === null || val === undefined || val === '') return 0;
+            let clean = String(val).replace(/,/g, '').replace(/ /g, '').replace(/[^0-9.-]/g, '');
+            return parseFloat(clean) || 0;
+        }
+
+        function clearAllFilters() {
+            document.getElementById('brandInput').value = '';
+            document.getElementById('minImp').value = 0;
+            document.getElementById('nlWordCount').value = 8;
+            document.getElementById('keepConversational').checked = false;
+            document.getElementById('searchInput').value = '';
+            setFilter('all');
+            if (rawData.length > 0) applyFiltersAndCalculate();
+        }
+
+        document.getElementById('csvFileInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            Papa.parse(file, {
+                header: true,
+                dynamicTyping: false,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    processUpload(results.data);
+                }
+            });
+        });
+
+        function processUpload(data) {
+            if (data.length === 0) return;
+
+            const keys = Object.keys(data[0]).filter(k => k != null);
+
+            let queryCol = keys.find(k => k.toLowerCase().includes('quer') || k.toLowerCase().includes('keyword'));
+            let pageCol = keys.find(k => k.toLowerCase().includes('page') || k.toLowerCase() === 'url' || k.toLowerCase() === 'landing page');
+            let posCol = keys.find(k => k.toLowerCase().includes('position'));
+            let impCol = keys.find(k => k.toLowerCase().includes('impression') || k.toLowerCase().includes('imp'));
+            let clickCol = keys.find(k => k.toLowerCase() === 'clicks' || (k.toLowerCase().includes('clicks') && !k.toLowerCase().includes('ctr')));
+
+            if (!queryCol || !posCol || !impCol || !clickCol) {
+                alert(`Error: Missing core columns (Query, Position, Impressions, Clicks). Please ensure you are uploading a standard GSC export.`);
+                return;
+            }
+
+            hasPageData = !!pageCol;
+            totalRawRows = data.length;
+            singleImpressionCount = 0;
+            let uniqueQueriesSet = new Set();
+            let totalPageOnePositions = 0;
+            let pageOneCount = 0;
+
+            rawData = data.map(row => {
+                const query = String(row[queryCol] || '').toLowerCase().trim();
+                const page = hasPageData ? String(row[pageCol] || '').trim() : null;
+                const position = safeParseNum(row[posCol]);
+                const impressions = safeParseNum(row[impCol]);
+                const clicks = safeParseNum(row[clickCol]);
+
+                if (!query || impressions === 0) return null;
+
+                if (impressions === 1) singleImpressionCount++;
+                uniqueQueriesSet.add(query);
+
+                if (position >= 1 && position <= 10) {
+                    totalPageOnePositions += position;
+                    pageOneCount++;
+                }
+
+                return { query, page, position, impressions, clicks };
+            }).filter(item => item !== null);
+
+            uniqueQueriesCount = uniqueQueriesSet.size;
+            avgPositionPageOne = pageOneCount > 0 ? (totalPageOnePositions / pageOneCount).toFixed(1) : 'N/A';
+
+            document.getElementById('statsBanner').classList.remove('hidden');
+            document.getElementById('statsBanner').classList.add('grid');
+            document.getElementById('statRawCount').innerText = totalRawRows.toLocaleString();
+            document.getElementById('statSingleImp').innerText = singleImpressionCount.toLocaleString();
+            document.getElementById('statUniqueQueries').innerText = uniqueQueriesCount.toLocaleString();
+            document.getElementById('statAvgPos').innerText = avgPositionPageOne;
+
+            document.getElementById('dashboardContainer').classList.remove('hidden');
+            document.getElementById('dashboardContainer').classList.add('grid');
+
+            document.getElementById('triageControls').classList.remove('hidden');
+            document.getElementById('triageControls').classList.add('flex');
+
+            applyFiltersAndCalculate();
+        }
+
+        function applyFiltersAndCalculate() {
+            const minImp = parseInt(document.getElementById('minImp').value) || 0;
+            const brandStr = document.getElementById('brandInput').value.toLowerCase();
+            const brandTerms = brandStr.split(',').map(t => t.trim()).filter(t => t !== '');
+
+            const aioStr = document.getElementById('aioInput').value.toLowerCase();
+            const aioTerms = aioStr.split(',').map(t => t.trim()).filter(t => t !== '');
+
+            const nlWordCount = parseInt(document.getElementById('nlWordCount').value) || 8;
+            const keepConversational = document.getElementById('keepConversational').checked;
+
+            filteredData = rawData.filter(d => {
+                for (let term of brandTerms) {
+                    if (d.query.includes(term)) return false;
+                }
+
+                let wordCount = d.query.trim().split(/\s+/).length;
+                let isNL = wordCount >= nlWordCount;
+
+                let isAIO = isNL;
+                if (!isAIO) {
+                    for (let term of aioTerms) {
+                        const regex = new RegExp(`\\b${term}\\b`, 'i');
+                        if (regex.test(d.query) || d.query.includes(term)) {
+                            isAIO = true; break;
+                        }
+                    }
+                }
+
+                d.isAIO = isAIO;
+                d.isNL = isNL;
+
+                if (d.impressions < minImp) {
+                    if (keepConversational && isNL) return true;
+                    return false;
+                }
+
+                return true;
+            });
+
+            let bucketsStandard = {};
+            let bucketsAIO = {};
+            for (let i = 1; i <= 10; i++) {
+                bucketsStandard[i] = { clicks: 0, impressions: 0 };
+                bucketsAIO[i] = { clicks: 0, impressions: 0 };
+            }
+
+            filteredData.forEach(d => {
+                let rank = Math.round(d.position);
+                if (rank >= 1 && rank <= 10) {
+                    if (d.isAIO) {
+                        bucketsAIO[rank].clicks += d.clicks;
+                        bucketsAIO[rank].impressions += d.impressions;
+                    } else {
+                        bucketsStandard[rank].clicks += d.clicks;
+                        bucketsStandard[rank].impressions += d.impressions;
+                    }
+                }
+            });
+
+            ctrBenchmarksStandard = {};
+            ctrBenchmarksAIO = {};
+            let chartLabels = [];
+            let chartDataStandard = [];
+            let chartDataAIO = [];
+
+            for (let i = 1; i <= 10; i++) {
+                chartLabels.push(`Pos ${i}`);
+
+                let stdCtr = 0;
+                if (bucketsStandard[i].impressions > 0) stdCtr = bucketsStandard[i].clicks / bucketsStandard[i].impressions;
+                ctrBenchmarksStandard[i] = stdCtr;
+                chartDataStandard.push((stdCtr * 100).toFixed(2));
+
+                let aioCtr = 0;
+                if (bucketsAIO[i].impressions > 50) {
+                    aioCtr = bucketsAIO[i].clicks / bucketsAIO[i].impressions;
+                } else {
+                    aioCtr = stdCtr * 0.39;
+                }
+                ctrBenchmarksAIO[i] = aioCtr;
+                chartDataAIO.push((aioCtr * 100).toFixed(2));
+            }
+
+            renderChart(chartLabels, chartDataStandard, chartDataAIO);
+
+            processedResults = [];
+            let totalMissed = 0;
+
+            filteredData.forEach(d => {
+                let rank = Math.round(d.position);
+                let actualCTR = d.clicks / d.impressions;
+
+                let expectedCTR = 0;
+                let missedClicks = 0;
+                let isAnomaly = false;
+                let status = 'Healthy';
+
+                if (rank >= 1 && rank <= 10) {
+                    expectedCTR = d.isAIO ? ctrBenchmarksAIO[rank] : ctrBenchmarksStandard[rank];
+                    let expectedClicks = d.impressions * expectedCTR;
+                    missedClicks = Math.round(expectedClicks - d.clicks);
+
+                    isAnomaly = (actualCTR < expectedCTR) && (missedClicks >= 5);
+                    status = isAnomaly ? 'Underperforming' : 'Healthy';
+
+                    if (isAnomaly) totalMissed += missedClicks;
+                } else {
+                    status = 'Page 2+';
+                }
+
+                processedResults.push({
+                    ...d,
+                    rankBucket: rank,
+                    actualCTR,
+                    expectedCTR,
+                    missedClicks: missedClicks > 0 ? missedClicks : 0,
+                    isAnomaly,
+                    status
+                });
+            });
+
+            processedResults.sort((a, b) => {
+                if (a.isAnomaly && !b.isAnomaly) return -1;
+                if (!a.isAnomaly && b.isAnomaly) return 1;
+                return b.missedClicks - a.missedClicks;
+            });
+
+            document.getElementById('totalMissed').innerText = totalMissed.toLocaleString();
+            renderTable();
+        }
+
+        function renderChart(labels, standardData, aioData) {
+            const ctx = document.getElementById('ctrChart').getContext('2d');
+
+            if (chartInstance) chartInstance.destroy();
+
+            chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        {
+                            label: 'Standard Baseline',
+                            data: standardData,
+                            borderColor: '#0F6E8C',
+                            backgroundColor: 'rgba(15, 110, 140, 0.08)',
+                            borderWidth: 3,
+                            pointBackgroundColor: '#0F6E8C',
+                            pointRadius: 4,
+                            fill: true,
+                            tension: 0.3
+                        },
+                        {
+                            label: 'AIO & Conversational Baseline',
+                            data: aioData,
+                            borderColor: '#E8A33D',
+                            backgroundColor: 'rgba(232, 163, 61, 0.06)',
+                            borderWidth: 3,
+                            borderDash: [5, 5],
+                            pointBackgroundColor: '#E8A33D',
+                            pointRadius: 4,
+                            fill: true,
+                            tension: 0.3
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'top', labels: { boxWidth: 12, font: { size: 12 } } },
+                        tooltip: { mode: 'index', intersect: false, callbacks: { label: function(context) { return context.dataset.label + ': ' + context.raw + '%'; } } }
+                    },
+                    scales: {
+                        y: { beginAtZero: true, grid: { color: '#EFEEE7' }, ticks: { callback: function(value) { return value + '%'; } } },
+                        x: { grid: { display: false } }
+                    }
+                }
+            });
+        }
+
+        function setFilter(type) {
+            currentFilter = type;
+            const btns = ['all', 'anomalies', 'page2'];
+            btns.forEach(b => {
+                const el = document.getElementById(`btn-${b}`);
+                if(el) el.className = "text-xs px-3 py-1.5 rounded-md font-bold bg-panel text-ink-soft transition-colors";
+            });
+
+            const activeBtn = document.getElementById(`btn-${type}`);
+            if(activeBtn) {
+                if(type === 'all') activeBtn.classList.add('bg-ink', 'text-white');
+                if(type === 'anomalies') activeBtn.classList.add('bg-danger-tint', 'text-danger-dark');
+                if(type === 'page2') activeBtn.classList.add('bg-amberbrand-tint', 'text-amberbrand-dark');
+            }
+            renderTable();
+        }
+
+        function renderTable() {
+            try {
+                const tbody = document.getElementById('tableBody');
+                const searchQuery = document.getElementById('searchInput').value.toLowerCase();
+                const propertyId = document.getElementById('propertyInput') ? document.getElementById('propertyInput').value.trim() : '';
+
+                let displayData = processedResults;
+
+                if (currentFilter === 'anomalies') {
+                    displayData = displayData.filter(d => d.isAnomaly);
+                } else if (currentFilter === 'page2') {
+                    displayData = displayData.filter(d => d.status === 'Page 2+');
+                }
+
+                if (searchQuery) {
+                    displayData = displayData.filter(d => d.query.toLowerCase().includes(searchQuery));
+                }
+
+                document.getElementById('totalAnomalies').innerText = displayData.length.toLocaleString();
+
+                if (displayData.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="6" class="p-10 text-center text-ink-soft">No data matches current filters. Try clicking "Clear Filters".</td></tr>';
+                    return;
+                }
+
+                let htmlString = '';
+                const renderSlice = displayData.slice(0, 1000);
+
+                renderSlice.forEach(d => {
+                    const safeQuery = escapeHTML(d.query);
+                    const safePage = escapeHTML(d.page);
+
+                    const rowClass = d.isAnomaly ? 'bg-danger-tint/40 hover:bg-danger-tint/70 border-b border-panel transition-colors' : 'hover:bg-panel border-b border-panel transition-colors';
+
+                    let targetContent = `<div class="font-bold text-ink text-sm">${safeQuery}</div>`;
+                    if (d.isNL) targetContent += `<div class="nl-pill">💬 Conversational</div> `;
+                    else if (d.isAIO) targetContent += `<div class="aio-pill">⚡ AIO Risk</div> `;
+
+                    if (hasPageData) targetContent += `<a href="${safePage}" target="_blank" class="hover:underline text-primary text-xs truncate block max-w-[300px] mt-1" title="${safePage}">${safePage}</a>`;
+
+                    const actualPct = (d.actualCTR * 100).toFixed(1);
+                    const expectedPct = (d.rankBucket >= 1 && d.rankBucket <= 10) ? (d.expectedCTR * 100).toFixed(1) + '%' : 'N/A';
+
+                    let deficitHTML = `<span class="text-ink-soft font-medium text-xs">—</span>`;
+                    if (d.isAnomaly) {
+                        let deficitRatio = ((d.expectedCTR - d.actualCTR) / d.expectedCTR) * 100;
+                        if (isNaN(deficitRatio) || deficitRatio < 0) deficitRatio = 0;
+                        if (deficitRatio > 100) deficitRatio = 100;
+
+                        deficitHTML = `
+                            <div class="font-black text-danger">${d.missedClicks.toLocaleString()}</div>
+                            <div class="anomaly-bar" title="Deficit representation"><div class="anomaly-fill" style="width: ${deficitRatio}%"></div></div>
+                        `;
+                    } else if (d.status === 'Page 2+') {
+                        deficitHTML = `<span class="text-amberbrand-dark font-medium text-xs">Needs Rankings First</span>`;
+                    }
+
+                    let gscBtnHTML = '';
+                    if (propertyId && hasPageData && safePage) {
+                        const safeUrlParam = encodeURIComponent(d.page);
+                        const gscUrl = `https://search.google.com/search-console/performance/search-analytics?resource_id=${encodeURIComponent(propertyId)}&num_of_months=6&compare_date=PREV&breakdown=query&page=!${safeUrlParam}`;
+                        gscBtnHTML = `<a href="${escapeHTML(gscUrl)}" target="_blank" class="text-[10px] bg-amberbrand-tint hover:opacity-80 text-amberbrand-dark px-2 py-1 rounded font-bold transition-colors inline-block ml-2 align-middle">GSC Deep-Link</a>`;
+                    }
+
+                    const posClass = d.status === 'Page 2+' ? 'text-amberbrand-dark' : 'text-ink-soft';
+                    const actClass = d.isAnomaly ? 'text-danger' : 'text-ink';
+                    const expClass = d.isAIO ? 'text-amberbrand-dark' : 'text-primary';
+
+                    htmlString += `
+                        <tr class="${rowClass}">
+                            <td class="p-3">${targetContent} ${gscBtnHTML}</td>
+                            <td class="p-3 text-sm text-center font-bold ${posClass}">${d.position.toFixed(1)}</td>
+                            <td class="p-3 text-sm text-ink-soft text-right">${d.impressions.toLocaleString()}</td>
+                            <td class="p-3 text-sm font-bold ${actClass} text-right">${actualPct}%</td>
+                            <td class="p-3 text-sm font-medium ${expClass} text-right">${expectedPct}</td>
+                            <td class="p-3 text-sm text-right bg-panel/30">${deficitHTML}</td>
+                        </tr>
+                    `;
+                });
+
+                tbody.innerHTML = htmlString;
+
+            } catch(e) {
+                console.error("Critical rendering error:", e);
+                document.getElementById('tableBody').innerHTML = `<tr><td colspan="6" class="p-10 text-center text-danger font-bold">A rendering error occurred: ${escapeHTML(e.message)}</td></tr>`;
+            }
+        }
+
+        function exportAnomalies() {
+            if (processedResults.length === 0) return alert("No data to export!");
+
+            const csvFormat = processedResults.map(d => {
+                let row = { 'Query': d.query };
+                if (hasPageData) row['Landing Page'] = d.page;
+
+                let intent = 'Standard';
+                if (d.isNL) intent = 'Conversational / Natural Language (AIO Impacted)';
+                else if (d.isAIO) intent = 'Informational (AIO Impacted)';
+
+                row['Search Intent Profile'] = intent;
+                row['Exact Position'] = d.position.toFixed(1);
+                row['Impressions'] = d.impressions;
+                row['Actual Clicks'] = d.clicks;
+                row['Actual CTR'] = `${(d.actualCTR * 100).toFixed(2)}%`;
+
+                if (d.status === 'Page 2+') {
+                    row['Target Baseline CTR'] = 'N/A';
+                    row['Estimated Missed Clicks'] = 'N/A';
+                    row['Action Required'] = 'Improve Rankings (Content/Links)';
+                } else {
+                    row['Target Baseline CTR'] = `${(d.expectedCTR * 100).toFixed(2)}%`;
+                    row['Estimated Missed Clicks'] = d.missedClicks;
+                    row['Action Required'] = d.isAnomaly ? 'Rewrite Title Tag / Meta Description' : 'Healthy (Monitor)';
+                }
+
+                return row;
+            });
+
+            const csvString = Papa.unparse(csvFormat);
+            const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = "gsc_ctr_audit_comprehensive_list.csv";
+            link.style.visibility = 'hidden';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        document.getElementById('searchInput').addEventListener('input', renderTable);
+        document.getElementById('propertyInput').addEventListener('input', renderTable);
+
+        document.addEventListener('DOMContentLoaded', function () {
+            var footerYearEl = document.getElementById('footerYear');
+            if (footerYearEl) footerYearEl.textContent = new Date().getFullYear();
+
+            var toggle = document.getElementById('navToggle');
+            var nav = document.getElementById('siteNav');
+            if (toggle && nav) {
+                toggle.addEventListener('click', function () {
+                    var isOpen = nav.classList.toggle('is-open');
+                    toggle.setAttribute('aria-expanded', isOpen);
+                });
+            }
+            document.querySelectorAll('.has-dropdown > .site-nav__link').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    if (window.innerWidth > 860) return;
+                    var parent = btn.closest('.has-dropdown');
+                    var isOpen = parent.classList.toggle('is-open');
+                    btn.setAttribute('aria-expanded', isOpen);
+                });
+            });
+        });
+    </script>
+</body>
+</html>
